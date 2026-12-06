@@ -79,31 +79,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: 'akrty78/akrty78'
+          ref: main
           token: ${{ secrets.OLD_REPO_PAT }}
-
-      # ── EXPERIMENTAL PATCH JSONS (patch-lab branch) — PATCH-TEST ONLY ──────────
-      # Keep main's mt_smali/ stable: develop risky JSONs on the `patch-lab` branch
-      # (under mt_smali/a17/ or a16/). This overlays that branch's mt_smali/ ON TOP
-      # of main here in the runner so the files are on disk — but it does NOT force
-      # them on. Which JSONs actually run is driven purely by MT_SMALI_ONLY_JSON
-      # (your selection in the bot's Patch-APK JSON picker, which is branch-aware).
-      #   • ROM builds use a DIFFERENT workflow (no overlay) → never see these. Isolated.
-      #   • Skipped for rust / dump (they don't use mt_smali).
-      #   • continue-on-error: a missing branch or git hiccup never fails a run.
-      #   • When done testing, merge patch-lab → main and this becomes a no-op.
-      - name: 🧪 Overlay experimental patch JSONs (patch-lab)
-        if: github.event.action != 'dump_apk' && github.event.action != 'patch_test_rust'
-        continue-on-error: true
-        env:
-          EXP_BRANCH: patch-lab
-        run: |
-          if git fetch --depth=1 origin "$EXP_BRANCH" 2>/dev/null; then
-            git checkout "origin/$EXP_BRANCH" -- mt_smali 2>/dev/null \
-              && echo "✅ overlaid mt_smali/ from $EXP_BRANCH (experimental JSONs on disk; only the picked ones run)" \
-              || echo "ℹ️ nothing to overlay from $EXP_BRANCH"
-          else
-            echo "ℹ️ $EXP_BRANCH branch absent — skipping overlay"
-          fi
 
       - name: 🧹 Free Disk Space
         run: |
@@ -129,9 +106,7 @@ jobs:
           ROM_URL: ${{ github.event.client_payload.rom_url || github.event.inputs.rom_url }}
           PT_PARTITION: ${{ github.event.client_payload.partition || github.event.inputs.partition }}
           PT_TARGET: ${{ github.event.client_payload.target || github.event.inputs.target }}
-          # Only the JSON stems you picked in the bot (branch-aware picker) run. The
-          # overlay step above only puts patch-lab's files on disk; it does NOT force
-          # them on — so a selected experimental stem applies, others don't.
+          # Apply only the selected JSON stems from the checked-out main branch.
           MT_SMALI_ONLY_JSON: ${{ github.event.client_payload.only_json || github.event.inputs.only_json || '' }}
           BUILD_ANDROID_MAJOR: ${{ github.event.client_payload.android_major || github.event.inputs.android_major || '' }}
           PT_MULTILANG: ${{ github.event.client_payload.multilang || github.event.inputs.multilang || '0' }}
