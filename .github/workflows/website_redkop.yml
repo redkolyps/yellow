@@ -1,5 +1,14 @@
 name: NexDroid ROM Compiler (Runner)
 
+# Run title in the Actions list = the device parsed from the OTA link (set by the
+# bot as client_payload.device_label, e.g. "pudding · OS4.0.0.37.XBLCNXM · A17"),
+# instead of the generic "Repository dispatch triggered by …". build_origin has no
+# device_label, so it falls back to the OTA URL (codename is in the filename).
+run-name: >-
+  ${{ github.event.action == 'build_origin' && '🌱 Origin' || '🛠 ROM' }}
+  · ${{ github.event.client_payload.device_label || github.event.client_payload.rom_url || 'dispatch' }}
+  · v${{ github.event.client_payload.nexdroid_version || '?' }}
+
 on:
   repository_dispatch:
     types: [build_rom, build_origin]
@@ -60,6 +69,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.OLD_REPO_PAT }}
           CF_WORKER_URL: ${{ secrets.CF_WORKER_URL }}
           APP_SECRET_TOKEN: ${{ secrets.APP_SECRET_TOKEN }}
+          NX_RELEASE_UPLOAD_TOKEN: ${{ secrets.NX_RELEASE_UPLOAD_TOKEN }}
+          NX_BUILD_EVENT: ${{ github.event.action }}
+          NX_ROM_URL: ${{ github.event.client_payload.rom_url }}
+          NX_MODS_SELECTED: ${{ github.event.client_payload.mods_selected }}
+          NX_BUILD_MODE: ${{ github.event.client_payload.build_mode }}
+          NX_ORIGIN_PATCH_JSONS: ${{ github.event.client_payload.patch_jsons }}
           REQUESTER_CHAT_ID: ${{ github.event.client_payload.chat_id }}
           NEXDROID_VERSION: ${{ github.event.client_payload.nexdroid_version || '1.05' }}
           APKS_SELECTED: ${{ github.event.client_payload.apks_selected || 'all' }}
@@ -73,12 +88,24 @@ jobs:
           # NOTE: MT_SMALI_ONLY_JSON is set ONLY in the origin branch — leaving it unset
           # for build_rom preserves the normal build (mt_smali applies every JSON).
           set -o pipefail
-          if [ "${{ github.event.action }}" = "build_origin" ]; then
-            MT_SMALI_ONLY_JSON="${{ github.event.client_payload.patch_jsons }}" \
-            ORIGIN_MODE=1 CF_WORKER_URL= APP_SECRET_TOKEN= \
-            bash origin.sh "${{ github.event.client_payload.rom_url }}" "${{ github.event.client_payload.mods_selected }}" hybrid all 2>&1 | tee build.log
+          if [ "$NX_BUILD_EVENT" = "build_origin" ]; then
+            MT_SMALI_ONLY_JSON="$NX_ORIGIN_PATCH_JSONS" \
+            ORIGIN_MODE=1 CF_WORKER_URL= APP_SECRET_TOKEN= NX_RELEASE_UPLOAD_TOKEN= \
+            bash origin.sh "$NX_ROM_URL" "$NX_MODS_SELECTED" hybrid all 2>&1 | tee build.log
           else
-            bash mod.sh "${{ github.event.client_payload.rom_url }}" "${{ github.event.client_payload.mods_selected }}" "${{ github.event.client_payload.build_mode }}" "${{ github.event.client_payload.apks_selected || 'all' }}" 2>&1 | tee build.log
+            # Licensed hybrid builds register their image key. Stop before
+            # unpacking/repacking a ROM if the Runner didn't pass the settings.
+            if [ "$NX_BUILD_MODE" = "hybrid" ] && [ "${ORIGIN_MODE:-0}" != "1" ]; then
+              missing=()
+              for setting in CF_WORKER_URL NX_RELEASE_UPLOAD_TOKEN; do
+                [ -n "${!setting:-}" ] || missing+=("$setting")
+              done
+              if ((${#missing[@]})); then
+                printf '%s\n' "::error::Missing Actions repository secret(s) in ${GITHUB_REPOSITORY}: ${missing[*]}" | tee build.log
+                exit 1
+              fi
+            fi
+            bash mod.sh "$NX_ROM_URL" "$NX_MODS_SELECTED" "$NX_BUILD_MODE" "$APKS_SELECTED" 2>&1 | tee build.log
           fi
 
       # --- ERROR HANDLING ---
